@@ -18,162 +18,139 @@ jobs:
 
       - name: Fetch latest kstuff releases with SHA256
         run: |
-          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          import tempfile
+          import urllib.request
 
-          pick_asset_json() {
-            local repo="$1"
-            local mode="$2"      # exact | prefix_elf
-            local expected="$3"
+          def gh_releases(repo: str):
+              out = subprocess.check_output(
+                  ["gh", "api", f"repos/{repo}/releases?per_page=15"],
+                  text=True,
+              )
+              return json.loads(out)
 
-            local releases_json
-            if ! releases_json=$(gh api "repos/${repo}/releases?per_page=15" 2>&1); then
-              echo "::warning::gh api failed for ${repo}: ${releases_json}" >&2
-              return 1
-            fi
+          def sha256_url(url: str) -> str:
+              with tempfile.NamedTemporaryFile() as tf:
+                  with urllib.request.urlopen(url, timeout=60) as resp:
+                      while True:
+                          chunk = resp.read(65536)
+                          if not chunk:
+                              break
+                          tf.write(chunk)
+                  tf.flush()
+                  h = hashlib.sha256()
+                  with open(tf.name, "rb") as f:
+                      for chunk in iter(lambda: f.read(65536), b""):
+                          h.update(chunk)
+                  return h.hexdigest()
 
-            echo "$releases_json" | jq -c --arg mode "$mode" --arg expected "$expected" '
-              [
-                .[]
-                | select(.draft == false)
-                | . as $rel
-                | (
-                    if $mode == "exact" then
-                      [ $rel.assets[] | select(.name == $expected) ] | .[0]
-                    else
-                      [ $rel.assets[] | select((.name | startswith($expected)) and (.name | endswith(".elf"))) ] | .[0]
-                    end
-                  ) as $asset
-                | select($asset != null)
-                | {
-                    tag: ($rel.tag_name // "unknown"),
-                    date: (($rel.published_at // "") | split("T")[0]),
-                    filename: $asset.name,
-                    url: $asset.browser_download_url,
-                    digest: ($asset.digest // ""),
-                    sha_url: (
-                      [ $rel.assets[] | select(.name == ($asset.name + ".sha256")) ] | .[0].browser_download_url // ""
-                    )
-                  }
-              ] | .[0] // empty
-            '
-          }
+          def pick_asset(repo: str, matcher):
+              releases = gh_releases(repo)
+              for rel in releases:
+                  if rel.get("draft"):
+                      continue
+                  assets = rel.get("assets") or []
+                  names = [a.get("name", "") for a in assets]
+                  for asset in assets:
+                      name = asset.get("name", "")
+                      if matcher(name):
+                          sha_asset = next(
+                              (a for a in assets if a.get("name") == f"{name}.sha256"),
+                              None,
+                          )
+                          digest = (asset.get("digest") or "").removeprefix("sha256:")
+                          if not digest and sha_asset:
+                              txt = urllib.request.urlopen(sha_asset["browser_download_url"], timeout=30).read().decode("utf-8", "ignore")
+                              m = re.search(r"[0-9a-fA-F]{64}", txt)
+                              if m:
+                                  digest = m.group(0).lower()
+                          if not digest:
+                              digest = sha256_url(asset["browser_download_url"])
+                          print(f"[OK] {repo} {rel.get('tag_name')} -> {name}")
+                          return {
+                              "tag": rel.get("tag_name") or "unknown",
+                              "date": (rel.get("published_at") or "").split("T")[0],
+                              "filename": name,
+                              "url": asset["browser_download_url"],
+                              "checksum": digest,
+                          }
+              print(f"[MISS] {repo} assets seen: {names if 'names' in locals() else 'none'}")
+              return None
 
-          fetch_payload() {
-            local repo="$1"
-            local mode="$2"
-            local expected="$3"
-            local sha_asset_name="$4"
-            local id="$5"
-            local name="$6"
-            local description="$7"
+          existing_by_id = {}
+          if os.path.exists("payloads.json"):
+              with open("payloads.json", "r", encoding="utf-8") as f:
+                  data = json.load(f)
+                  for item in data.get("payloads") or []:
+                      if "id" in item:
+                          existing_by_id[item["id"]] = item
 
-            local picked filename url tag date sha sha_url tmp_file
+          TARGETS = [
+              (
+                  "kstuff-1423",
+                  "Fenix46/kstuff-ng-14.23",
+                  lambda n: n == "kstuff.elf",
+                  "ElKerninoStuff (kstuff 14.23)",
+                  "PS5 14.23 kstuff-ng no-TF continuation",
+              ),
+              (
+                  "kstuff-ng-p2k",
+                  "Pharaoh2k/kstuff-ng-p2k",
+                  lambda n: n.startswith("kstuff-ng-p2k") and n.endswith(".elf"),
+                  "kstuff-ng-p2k (Unified)",
+                  "Unified kstuff-ng fork (1.00-14.42) with faster loading and ASLR disabled",
+              ),
+              (
+                  "kstuff-ng-14xx",
+                  "EchoStretch/kstuff-ng",
+                  lambda n: n == "kstuff-14xx.elf",
+                  "kstuff-ng 14xx",
+                  "Upstream EchoStretch kstuff-ng 14.xx payload",
+              ),
+              (
+                  "elnino-autoloader",
+                  "eymenhuda/elnino-autoloader",
+                  lambda n: n == "eymenhuda-elninoautoloader.elf",
+                  "ElNino Autoloader",
+                  "PS5 14.00-14.42 WebKit/homescreen autoloader installer",
+              ),
+              (
+                  "ps5-tools",
+                  "maxjivi05/PS5-Tools",
+                  lambda n: n == "ps5-tools.elf",
+                  "PS5-Tools",
+                  "PS5 save backup, payload manager, file manager, and web UI payload",
+              ),
+          ]
 
-            picked=$(pick_asset_json "$repo" "$mode" "$expected")
-            if [ -z "$picked" ]; then
-              echo "::warning::No matching asset (${mode}:${expected}) in ${repo}" >&2
-              return 1
-            fi
+          payloads = []
+          for pid, repo, matcher, label, desc in TARGETS:
+              picked = pick_asset(repo, matcher)
+              if picked:
+                  payloads.append({
+                      "id": pid,
+                      "name": label,
+                      "filename": picked["filename"],
+                      "url": picked["url"],
+                      "description": desc,
+                      "version": picked["tag"],
+                      "last_update": picked["date"],
+                      "category": "System & Jailbreak",
+                      "checksum": picked["checksum"],
+                  })
+              elif pid in existing_by_id:
+                  print(f"[KEEP] {pid} from existing payloads.json")
+                  payloads.append(existing_by_id[pid])
 
-            filename=$(echo "$picked" | jq -r '.filename')
-            url=$(echo "$picked" | jq -r '.url')
-            tag=$(echo "$picked" | jq -r '.tag')
-            date=$(echo "$picked" | jq -r '.date')
-            sha=$(echo "$picked" | jq -r '.digest' | sed 's/^sha256://')
-            sha_url=$(echo "$picked" | jq -r '.sha_url')
-
-            echo "OK ${repo} [${tag}] -> ${filename}" >&2
-
-            if [ -z "$sha" ] && [ -n "$sha_asset_name" ]; then
-              sha_url=$(gh api "repos/${repo}/releases?per_page=15" | jq -r --arg name "$sha_asset_name" '
-                [.[].assets[] | select(.name == $name)] | .[0].browser_download_url // empty
-              ')
-            fi
-
-            if [ -z "$sha" ] && [ -n "$sha_url" ]; then
-              sha=$(curl -fsSL "$sha_url" | awk '{print $1}' | sed -E 's/^sha256://; s/.*= //' | tr -d '[:space:]')
-            fi
-
-            if [ -z "$sha" ]; then
-              tmp_file=$(mktemp)
-              curl -fsSL "$url" -o "$tmp_file"
-              sha=$(sha256sum "$tmp_file" | awk '{print $1}')
-              rm -f "$tmp_file"
-            fi
-
-            jq -n \
-              --arg id "$id" \
-              --arg name "$name" \
-              --arg filename "$filename" \
-              --arg url "$url" \
-              --arg description "$description" \
-              --arg version "$tag" \
-              --arg last_update "$date" \
-              --arg checksum "$sha" \
-              '{
-                id: $id,
-                name: $name,
-                filename: $filename,
-                url: $url,
-                description: $description,
-                version: $version,
-                last_update: $last_update,
-                category: "System & Jailbreak",
-                checksum: $checksum
-              }'
-          }
-
-          PAYLOADS_JSON='[]'
-          BACKUP_FILE=""
-          if [ -f payloads.json ]; then
-            BACKUP_FILE=$(mktemp)
-            cp payloads.json "$BACKUP_FILE"
-          fi
-
-          append_or_keep() {
-            local id="$1"
-            shift
-            local item existing
-
-            set +e
-            item=$(fetch_payload "$@")
-            local rc=$?
-            set -e
-
-            if [ "$rc" -eq 0 ] && [ -n "$item" ]; then
-              PAYLOADS_JSON=$(echo "$PAYLOADS_JSON" | jq --argjson item "$item" '. + [$item]')
-            elif [ -n "$BACKUP_FILE" ]; then
-              existing=$(jq -c --arg id "$id" '[.payloads[]? | select(.id == $id)]' "$BACKUP_FILE")
-              PAYLOADS_JSON=$(echo "$PAYLOADS_JSON" | jq --argjson ex "$existing" '. + $ex')
-            fi
-          }
-
-          append_or_keep "kstuff-1423" \
-            "Fenix46/kstuff-ng-14.23" "exact" "kstuff.elf" "kstuff.elf.sha256" \
-            "ElKerninoStuff (kstuff 14.23)" "PS5 14.23 kstuff-ng no-TF continuation"
-
-          append_or_keep "kstuff-ng-p2k" \
-            "Pharaoh2k/kstuff-ng-p2k" "prefix_elf" "kstuff-ng-p2k" "" \
-            "kstuff-ng-p2k (Unified)" "Unified kstuff-ng fork (1.00-14.42) with faster loading and ASLR disabled"
-
-          append_or_keep "kstuff-ng-14xx" \
-            "EchoStretch/kstuff-ng" "exact" "kstuff-14xx.elf" "kstuff-14xx.elf.sha256" \
-            "kstuff-ng 14xx" "Upstream EchoStretch kstuff-ng 14.xx payload"
-
-          append_or_keep "elnino-autoloader" \
-            "eymenhuda/elnino-autoloader" "exact" "eymenhuda-elninoautoloader.elf" "" \
-            "ElNino Autoloader" "PS5 14.00-14.42 WebKit/homescreen autoloader installer"
-
-          append_or_keep "ps5-tools" \
-            "maxjivi05/PS5-Tools" "exact" "ps5-tools.elf" "" \
-            "PS5-Tools" "PS5 save backup, payload manager, file manager, and web UI payload"
-
-          rm -f "$BACKUP_FILE"
-
-          jq -n --argjson payloads "$PAYLOADS_JSON" '{
-            name: "ElKerninoStuff 14.23 Auto",
-            payloads: $payloads
-          }' > payloads.json
+          with open("payloads.json", "w", encoding="utf-8") as f:
+              json.dump({"name": "ElKerninoStuff 14.23 Auto", "payloads": payloads}, f, indent=2)
+              f.write("\n")
+          PY
 
       - name: Commit updated JSON
         run: |
