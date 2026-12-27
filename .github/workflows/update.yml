@@ -1,0 +1,160 @@
+name: Auto-Update Payloads JSON
+
+on:
+  schedule:
+    - cron: '0 */3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch latest kstuff releases with SHA256
+        run: |
+          set -euo pipefail
+
+          fetch_payload() {
+            local repo="$1"
+            local asset_pattern="$2"
+            local sha_asset_name="$3"
+            local id="$4"
+            local name="$5"
+            local description="$6"
+
+            local release tag url date sha sha_url actual_filename tmp_file
+
+            release=$(gh api "repos/${repo}/releases/latest" 2>/dev/null || true)
+            if [ -z "$release" ]; then
+              release=$(gh api "repos/${repo}/releases" | jq '.[0] // empty')
+            fi
+            if [ -z "$release" ]; then
+              echo "No release found for ${repo}; skipping." >&2
+              return 1
+            fi
+
+            tag=$(echo "$release" | jq -r '.tag_name // "unknown"')
+            date=$(echo "$release" | jq -r '.published_at // "" | split("T")[0]')
+
+            # Match exact filename or regex (for versioned ELF names like kstuff-ng-p2k-1.06.1.elf)
+            actual_filename=$(echo "$release" | jq -r --arg rx "$asset_pattern" '
+              [.assets[] | select(.name | test($rx))] | .[0].name // empty
+            ')
+            url=$(echo "$release" | jq -r --arg fn "$actual_filename" '
+              [.assets[] | select(.name == $fn)] | .[0].browser_download_url // empty
+            ')
+
+            if [ -z "$url" ] || [ -z "$actual_filename" ]; then
+              echo "Asset matching /${asset_pattern}/ not found in ${repo} (${tag}); skipping." >&2
+              return 1
+            fi
+
+            sha=$(echo "$release" | jq -r --arg fn "$actual_filename" '
+              [.assets[] | select(.name == $fn)] | .[0].digest // empty
+            ' | sed 's/^sha256://')
+
+            if [ -z "$sha" ] && [ -n "$sha_asset_name" ]; then
+              sha_url=$(echo "$release" | jq -r --arg name "$sha_asset_name" '
+                [.assets[] | select(.name == $name)] | .[0].browser_download_url // empty
+              ')
+              if [ -n "$sha_url" ]; then
+                sha=$(curl -fsSL "$sha_url" | awk '{print $1}' | sed -E 's/^sha256://; s/.*= //' | tr -d '[:space:]')
+              fi
+            fi
+
+            if [ -z "$sha" ]; then
+              tmp_file=$(mktemp)
+              curl -fsSL "$url" -o "$tmp_file"
+              sha=$(sha256sum "$tmp_file" | awk '{print $1}')
+              rm -f "$tmp_file"
+            fi
+
+            jq -n \
+              --arg id "$id" \
+              --arg name "$name" \
+              --arg filename "$actual_filename" \
+              --arg url "$url" \
+              --arg description "$description" \
+              --arg version "$tag" \
+              --arg last_update "$date" \
+              --arg checksum "$sha" \
+              '{
+                id: $id,
+                name: $name,
+                filename: $filename,
+                url: $url,
+                description: $description,
+                version: $version,
+                last_update: $last_update,
+                category: "System & Jailbreak",
+                checksum: $checksum
+              }'
+          }
+
+          append_or_keep() {
+            local id="$1"
+            shift
+            local item existing
+
+            if item=$(fetch_payload "$@"); then
+              PAYLOADS_JSON=$(echo "$PAYLOADS_JSON" | jq --argjson item "$item" '. + [$item]')
+            elif [ -f payloads.json ]; then
+              existing=$(jq -c --arg id "$id" '[.payloads[] | select(.id == $id)]' payloads.json)
+              PAYLOADS_JSON=$(echo "$PAYLOADS_JSON" | jq --argjson ex "$existing" '. + $ex')
+            fi
+          }
+
+          PAYLOADS_JSON='[]'
+
+          append_or_keep "kstuff-1423" \
+            "Fenix46/kstuff-ng-14.23" \
+            "^kstuff\\.elf$" \
+            "kstuff.elf.sha256" \
+            "ElKerninoStuff (kstuff 14.23)" \
+            "PS5 14.23 kstuff-ng no-TF continuation"
+
+          append_or_keep "kstuff-ng-p2k" \
+            "Pharaoh2k/kstuff-ng-p2k" \
+            "^kstuff-ng-p2k.*\\.elf$" \
+            "" \
+            "kstuff-ng-p2k (Unified)" \
+            "Unified kstuff-ng fork (1.00-14.42) with faster loading and ASLR disabled"
+
+          append_or_keep "kstuff-14xx" \
+            "EchoStretch/kstuff-ng" \
+            "^kstuff-14xx\\.elf$" \
+            "" \
+            "kstuff-ng 14xx" \
+            "Upstream EchoStretch kstuff-ng 14.xx payload"
+
+          append_or_keep "elnino-autoloader" \
+            "eymenhuda/elnino-autoloader" \
+            "^eymenhuda-elninoautoloader\\.elf$" \
+            "" \
+            "ElNino Autoloader" \
+            "PS5 14.00-14.42 WebKit/homescreen autoloader installer"
+
+          append_or_keep "ps5-tools" \
+            "maxjivi05/PS5-Tools" \
+            "^ps5-tools\\.elf$" \
+            "" \
+            "PS5-Tools" \
+            "PS5 save backup, payload manager, file manager, and web UI payload"
+
+          jq -n --argjson payloads "$PAYLOADS_JSON" '{
+            name: "ElKerninoStuff 14.23 Auto",
+            payloads: $payloads
+          }' > payloads.json
+
+      - name: Commit updated JSON
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git add payloads.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Update payloads.json" && git push)
