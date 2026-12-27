@@ -13,15 +13,37 @@
       "checksum": "d9fed3a5a854c1b8a4dc24e5ad69e7fe4b33e60bda374d710b49d60f53dc74b9"
     },
     {
+      "id": "kstuff-ng-p2k",
+      "name": "kstuff-ng-p2k (Unified)",
+      "filename": "kstuff-ng-p2k-1.06.1.elf",
+      "url": "https://github.com/Pharaoh2k/kstuff-ng-p2k/releases/download/v1.06-p2k.1/kstuff-ng-p2k-1.06.1.elf",
+      "description": "Unified kstuff-ng fork (1.00-14.42) with faster loading and ASLR disabled",
+      "version": "v1.06-p2k.1",
+      "last_update": "2026-12-27",
+      "category": "System & Jailbreak",
+      "checksum": "1f534836ca24a13cd904f239e2c197313e72277a782441e849c74e952f722b76"
+    },
+    {
+      "id": "kstuff-ng-14xx",
+      "name": "kstuff-ng 14xx",
+      "filename": "kstuff-14xx.elf",
+      "url": "https://github.com/EchoStretch/kstuff-ng/releases/download/v1.06/kstuff-14xx.elf",
+      "description": "Upstream EchoStretch kstuff-ng 14.xx payload",
+      "version": "v1.06",
+      "last_update": "2026-12-26",
+      "category": "System & Jailbreak",
+      "checksum": "4774ca67f714d2ea2e26b7cd24f59ea949ecf51ecd3545908e84b903046df002"
+    },
+    {
       "id": "elnino-autoloader",
       "name": "ElNino Autoloader",
       "filename": "eymenhuda-elninoautoloader.elf",
-      "url": "https://github.com/eymenhuda/elnino-autoloader/releases/download/elnino-v1.0.6/eymenhuda-elninoautoloader.elf",
+      "url": "https://github.com/eymenhuda/elnino-autoloader/releases/download/elnino-v1.0.7/eymenhuda-elninoautoloader.elf",
       "description": "PS5 14.00-14.42 WebKit/homescreen autoloader installer",
-      "version": "elnino-v1.0.6",
-      "last_update": "2026-12-26",
+      "version": "elnino-v1.0.7",
+      "last_update": "2026-12-27",
       "category": "System & Jailbreak",
-      "checksum": "6769b9d98fea6404e05abab11ba4c0409256c0bb49d50ebb9fdc66578edeead7"
+      "checksum": "43b17b3bb177713469310ce7c7891b03273a78bf4c33eb5971d2440b1b028e81"
     },
     {
       "id": "ps5-tools",
