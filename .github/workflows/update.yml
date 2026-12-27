@@ -148,7 +148,7 @@ jobs:
                   payloads.append(existing_by_id[pid])
 
           with open("payloads.json", "w", encoding="utf-8") as f:
-              json.dump({"name": "ElKerninoStuff 14.23 Auto", "payloads": payloads}, f, indent=2)
+              json.dump({"name": "DanyLoads", "payloads": payloads}, f, indent=2)
               f.write("\n")
           PY
 
