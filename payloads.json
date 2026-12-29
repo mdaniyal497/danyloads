@@ -5,12 +5,12 @@
       "id": "kstuff-1423",
       "name": "ElKerninoStuff (kstuff 14.23)",
       "filename": "kstuff.elf",
-      "url": "https://github.com/Fenix46/kstuff-ng-14.xx/releases/download/v0.1.7/kstuff.elf",
+      "url": "https://github.com/Fenix46/kstuff-ng-14.xx/releases/download/v0.1.8/kstuff.elf",
       "description": "PS5 14.23 kstuff-ng no-TF continuation",
-      "version": "v0.1.7",
-      "last_update": "2026-12-28",
+      "version": "v0.1.8",
+      "last_update": "2026-12-29",
       "category": "System & Jailbreak",
-      "checksum": "f5d7b79fa77aea4f26bdd1396c2c3013f3316b9737ade499bba3ec4a121429da"
+      "checksum": "01d2ae7ef4a1b4249bb17ac0ae6a6339cd2733dcc59860184d3a61b0f771a0ee"
     },
     {
       "id": "kstuff-ng-p2k",
